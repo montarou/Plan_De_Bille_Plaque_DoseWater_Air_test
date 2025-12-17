@@ -1,0 +1,29 @@
+\babel@toc {nil}{}\relax 
+\contentsline {section}{\numberline {1}Introduction}{2}{}%
+\contentsline {section}{\numberline {2}Contexte Physique}{2}{}%
+\contentsline {subsection}{\numberline {2.1}Configuration de la Simulation}{2}{}%
+\contentsline {subsection}{\numberline {2.2}Spectre de l'Europium-152}{2}{}%
+\contentsline {section}{\numberline {3}Le Problème Fondamental}{2}{}%
+\contentsline {subsection}{\numberline {3.1}Question Clé : Que représente un "événement" ?}{2}{}%
+\contentsline {subsection}{\numberline {3.2}L'Erreur Conceptuelle dans le Code Original}{2}{}%
+\contentsline {subsubsection}{\numberline {3.2.1}Méthode "Cône" (lignes 269-272)}{3}{}%
+\contentsline {subsubsection}{\numberline {3.2.2}Méthode "Improved" (lignes 283-284)}{3}{}%
+\contentsline {subsection}{\numberline {3.3}Illustration Géométrique}{3}{}%
+\contentsline {section}{\numberline {4}Analyse Quantitative}{4}{}%
+\contentsline {subsection}{\numberline {4.1}Calcul des Angles Solides}{4}{}%
+\contentsline {subsection}{\numberline {4.2}Comparaison des Temps Simulés}{4}{}%
+\contentsline {subsection}{\numberline {4.3}Impact sur le Débit de Dose}{4}{}%
+\contentsline {section}{\numberline {5}La Bonne Approche Physique}{5}{}%
+\contentsline {subsection}{\numberline {5.1}Principe Fondamental}{5}{}%
+\contentsline {subsection}{\numberline {5.2}Pourquoi cette Formule est Correcte}{5}{}%
+\contentsline {subsection}{\numberline {5.3}Analogie}{5}{}%
+\contentsline {section}{\numberline {6}Conséquences pour la Simulation}{5}{}%
+\contentsline {subsection}{\numberline {6.1}Émission Isotrope ($4\pi $) - Méthode Recommandée}{5}{}%
+\contentsline {subsection}{\numberline {6.2}Émission dans un Cône - Correction Nécessaire}{6}{}%
+\contentsline {section}{\numberline {7}Résumé des Erreurs et Corrections}{6}{}%
+\contentsline {section}{\numberline {8}Validation Expérimentale}{6}{}%
+\contentsline {section}{\numberline {9}Recommandation Finale}{7}{}%
+\contentsline {section}{\numberline {10}Modifications du Code}{7}{}%
+\contentsline {subsection}{\numberline {10.1}PrimaryGeneratorAction.cc}{7}{}%
+\contentsline {subsection}{\numberline {10.2}RunAction.cc}{7}{}%
+\contentsline {section}{\numberline {11}Conclusion}{8}{}%

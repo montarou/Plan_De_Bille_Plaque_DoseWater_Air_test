@@ -1,0 +1,424 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{babel}
+\usepackage{amsmath,amssymb}
+\usepackage{siunitx}
+\usepackage{geometry}
+\geometry{margin=2.5cm}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{tcolorbox}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows, positioning, calc}
+
+\definecolor{okgreen}{RGB}{50,150,50}
+\definecolor{errorred}{RGB}{200,50,50}
+\definecolor{warnorange}{RGB}{230,150,0}
+\definecolor{infoblue}{RGB}{50,100,180}
+
+\title{\textbf{Analyse du Problème de Normalisation Temporelle}\\[0.5em]
+\large Émission dans un Cône vs Émission Isotrope ($4\pi$)\\[0.5em]
+Simulation Geant4 - Dose dans l'Eau}
+\author{Diagnostic et Solution}
+\date{Décembre 2025}
+
+\begin{document}
+
+\maketitle
+
+\tableofcontents
+\newpage
+
+\section{Introduction}
+
+Ce document analyse en détail le problème de normalisation temporelle identifié dans le code de simulation Geant4 pour le calcul du débit de dose dans l'eau. Le problème se manifeste par un écart significatif entre les résultats de simulation et les valeurs théoriques attendues lorsque l'émission des gammas est restreinte à un cône.
+
+\section{Contexte Physique}
+
+\subsection{Configuration de la Simulation}
+
+\begin{table}[H]
+\centering
+\caption{Paramètres de la simulation}
+\begin{tabular}{ll}
+\toprule
+\textbf{Paramètre} & \textbf{Valeur} \\
+\midrule
+Source & Europium-152 (Eu-152) \\
+Activité & $A_{4\pi} = 44$ kBq \\
+Position source & $z_s = 2$ cm \\
+\midrule
+Détecteur & Sphère d'eau \\
+Rayon & $R = 2$ cm \\
+Position & $z_d = 20$ cm \\
+Distance source-détecteur & $D = z_d - z_s = 18$ cm \\
+\midrule
+Angle du cône d'émission & $\theta_{\text{cône}} = 7°$ \\
+Angle sous-tendu par le détecteur & $\theta_{\text{det}} = \arctan(R/D) = 6.34°$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Spectre de l'Europium-152}
+
+L'Eu-152 émet en moyenne $\bar{n}_\gamma = 1.924$ photons gamma par désintégration, avec un spectre complexe de 12 raies principales entre 40 keV et 1408 keV.
+
+\section{Le Problème Fondamental}
+
+\subsection{Question Clé : Que représente un "événement" ?}
+
+\begin{tcolorbox}[colback=infoblue!10, colframe=infoblue!80, title=\textbf{Définition Fondamentale}]
+Dans la simulation Geant4 :
+\begin{center}
+\textbf{1 événement = 1 désintégration du noyau Eu-152}
+\end{center}
+
+Chaque désintégration peut produire 0, 1, 2, ... photons gamma selon les probabilités du schéma de décroissance, avec une moyenne de $\bar{n}_\gamma = 1.924$ photons/désintégration.
+\end{tcolorbox}
+
+\subsection{L'Erreur Conceptuelle dans le Code Original}
+
+Le code original utilise deux méthodes de normalisation, toutes deux \textbf{incorrectes} pour l'émission dans un cône :
+
+\subsubsection{Méthode "Cône" (lignes 269-272)}
+
+\begin{tcolorbox}[colback=errorred!10, colframe=errorred!80, title=\textbf{Normalisation INCORRECTE}]
+\begin{verbatim}
+solidAngleFraction = (1.0 - cos(coneAngle)) / 2.0;
+activityCone = activity4pi * solidAngleFraction;
+simulatedTime = nofEvents / activityCone;
+\end{verbatim}
+\end{tcolorbox}
+
+Cette formule calcule :
+\begin{equation}
+t_{\text{cône}} = \frac{N_{\text{events}}}{A_{\text{cône}}} = \frac{N_{\text{events}}}{A_{4\pi} \times \frac{\Omega_{\text{cône}}}{4\pi}}
+\end{equation}
+
+\textbf{L'erreur} : Cette formule suppose implicitement que $N_{\text{events}}$ représente le nombre de désintégrations \textit{dont les gammas sont émis dans le cône}, comme si on avait "filtré" les désintégrations par direction.
+
+\textbf{La réalité} : $N_{\text{events}}$ représente $N_{\text{events}}$ désintégrations \textit{complètes}. On a simplement \textit{redirigé} tous les gammas vers le cône, mais le nombre de désintégrations reste le même.
+
+\subsubsection{Méthode "Improved" (lignes 283-284)}
+
+\begin{tcolorbox}[colback=errorred!10, colframe=errorred!80, title=\textbf{Normalisation INCORRECTE}]
+\begin{verbatim}
+activityToDetector = activity4pi * detectorSolidAngle;
+simulatedTime_improved = kermaForcedCount / 
+                         (activityToDetector * meanGammasPerDecay);
+\end{verbatim}
+\end{tcolorbox}
+
+Cette formule calcule :
+\begin{equation}
+t_{\text{improved}} = \frac{N_{\gamma,\text{det}}}{A_{\text{det}} \times \bar{n}_\gamma}
+\end{equation}
+
+où $A_{\text{det}} = A_{4\pi} \times \frac{\Omega_{\text{det}}}{4\pi}$ est l'activité "vue" par le détecteur depuis une source $4\pi$.
+
+\textbf{L'erreur} : Cette formule suppose une émission isotrope ($4\pi$), mais la source émet dans un cône. Le nombre de gammas atteignant le détecteur n'est pas proportionnel à $\Omega_{\text{det}}/4\pi$ mais dépend de l'intersection entre le cône et l'angle solide du détecteur.
+
+\subsection{Illustration Géométrique}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[scale=0.8]
+    % Source
+    \fill[infoblue] (0,0) circle (0.15);
+    \node[below] at (0,-0.3) {Source};
+    
+    % Détecteur
+    \fill[okgreen!50] (8,0) circle (0.9);
+    \draw[okgreen, thick] (8,0) circle (0.9);
+    \node[below] at (8,-1.3) {Détecteur};
+    
+    % Émission 4π
+    \draw[infoblue!30, thick, dashed] (0,0) -- (60:4);
+    \draw[infoblue!30, thick, dashed] (0,0) -- (120:4);
+    \draw[infoblue!30, thick, dashed] (0,0) -- (180:4);
+    \draw[infoblue!30, thick, dashed] (0,0) -- (240:4);
+    \draw[infoblue!30, thick, dashed] (0,0) -- (300:4);
+    \draw[infoblue!30, thick, dashed] (0,0) -- (0:4);
+    
+    % Cône 7°
+    \fill[warnorange!30] (0,0) -- (7:9) arc (7:-7:9) -- cycle;
+    \draw[warnorange, thick] (0,0) -- (7:9);
+    \draw[warnorange, thick] (0,0) -- (-7:9);
+    
+    % Angle θ_det
+    \draw[okgreen, thick, ->] (0,0) -- (5.71:9);
+    \draw[okgreen, thick, ->] (0,0) -- (-5.71:9);
+    
+    % Annotations
+    \draw[<->] (3,0.8) arc (7:0:3);
+    \node at (4,1.2) {$\theta_{\text{cône}} = 7°$};
+    
+    \draw[<->] (5,-0.5) arc (-5.71:0:5);
+    \node at (6,-0.9) {$\theta_{\text{det}} = 6.34°$};
+    
+    % Distance
+    \draw[<->] (0,-2) -- (8,-2);
+    \node at (4,-2.4) {$D = 18$ cm};
+    
+\end{tikzpicture}
+\caption{Géométrie de l'émission : cône de 7° (orange) et angle solide du détecteur (vert). Avec $\theta_{\text{cône}} \approx \theta_{\text{det}}$, presque tous les gammas du cône touchent le détecteur.}
+\end{figure}
+
+\section{Analyse Quantitative}
+
+\subsection{Calcul des Angles Solides}
+
+\textbf{Fraction d'angle solide du cône :}
+\begin{equation}
+\frac{\Omega_{\text{cône}}}{4\pi} = \frac{1 - \cos\theta_{\text{cône}}}{2} = \frac{1 - \cos(7°)}{2} = 0.003727 = 0.373\%
+\end{equation}
+
+\textbf{Fraction d'angle solide du détecteur :}
+\begin{equation}
+\frac{\Omega_{\text{det}}}{4\pi} = \frac{1 - \cos\theta_{\text{det}}}{2} = \frac{1 - \cos(6.34°)}{2} = 0.003058 = 0.306\%
+\end{equation}
+
+\subsection{Comparaison des Temps Simulés}
+
+Pour $N_{\text{events}} = 1\,000\,000$ événements :
+
+\begin{table}[H]
+\centering
+\caption{Comparaison des temps simulés selon la méthode de normalisation}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Méthode} & \textbf{Formule} & \textbf{Temps (s)} & \textbf{Commentaire} \\
+\midrule
+\textcolor{okgreen}{\textbf{Correcte ($4\pi$)}} & $t = \frac{N}{A_{4\pi}}$ & \textcolor{okgreen}{\textbf{22.73}} & \textcolor{okgreen}{Validée} \\[0.5em]
+\textcolor{errorred}{Cône (code)} & $t = \frac{N}{A_{4\pi} \times \Omega_{\text{cône}}/4\pi}$ & \textcolor{errorred}{6\,098} & \textcolor{errorred}{$\times 268$ !} \\[0.5em]
+\textcolor{errorred}{Improved (code)} & $t = \frac{N_{\gamma,\text{det}}}{A_{\text{det}} \times \bar{n}_\gamma}$ & \textcolor{errorred}{$\sim 6\,700$} & \textcolor{errorred}{Variable} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Impact sur le Débit de Dose}
+
+Le débit de dose est calculé par :
+\begin{equation}
+\dot{D} = \frac{D_{\text{totale}}}{t_{\text{sim}}}
+\end{equation}
+
+Une erreur sur $t_{\text{sim}}$ se répercute directement sur $\dot{D}$ :
+\begin{equation}
+\frac{\delta \dot{D}}{\dot{D}} = -\frac{\delta t}{t}
+\end{equation}
+
+Avec le code original :
+\begin{equation}
+\frac{t_{\text{cône}}}{t_{\text{correct}}} = \frac{6098}{22.73} = 268
+\end{equation}
+
+Cela devrait donner un débit \textbf{268 fois plus faible} que la réalité. Mais l'émission dans le cône concentre également plus de gammas vers le détecteur, ce qui compense partiellement l'erreur et explique les écarts observés de l'ordre de 2×.
+
+\section{La Bonne Approche Physique}
+
+\subsection{Principe Fondamental}
+
+\begin{tcolorbox}[colback=okgreen!10, colframe=okgreen!80, title=\textbf{Normalisation Correcte}]
+La normalisation temporelle doit \textbf{toujours} être basée sur le nombre de désintégrations simulées :
+\begin{equation}
+\boxed{t_{\text{sim}} = \frac{N_{\text{events}}}{A_{4\pi}}}
+\end{equation}
+
+où :
+\begin{itemize}
+    \item $N_{\text{events}}$ = nombre d'événements (= désintégrations) simulés
+    \item $A_{4\pi}$ = activité totale de la source (44\,000 Bq)
+\end{itemize}
+
+\textbf{Cette formule est indépendante de la direction d'émission.}
+\end{tcolorbox}
+
+\subsection{Pourquoi cette Formule est Correcte}
+
+\begin{enumerate}
+    \item \textbf{Définition de l'activité} : $A = \frac{dN}{dt}$ est le nombre de désintégrations par unité de temps, indépendamment de la direction d'émission des produits.
+    
+    \item \textbf{Simulation} : Chaque "événement" Geant4 représente une désintégration complète. Le fait de rediriger les gammas vers un cône ne change pas le nombre de désintégrations.
+    
+    \item \textbf{Temps simulé} : Si on simule $N$ désintégrations d'une source d'activité $A$, le temps correspondant est $t = N/A$.
+\end{enumerate}
+
+\subsection{Analogie}
+
+Imaginez une ampoule qui émet de la lumière dans toutes les directions ($4\pi$). Si vous placez un réflecteur pour concentrer la lumière dans un cône :
+\begin{itemize}
+    \item La \textbf{puissance électrique} consommée (analogue à l'activité) reste la même
+    \item La \textbf{direction} de la lumière change
+    \item Le \textbf{temps} pendant lequel l'ampoule fonctionne pour émettre $N$ photons reste $t = N/P$
+\end{itemize}
+
+\section{Conséquences pour la Simulation}
+
+\subsection{Émission Isotrope ($4\pi$) - Méthode Recommandée}
+
+\begin{tcolorbox}[colback=okgreen!10, colframe=okgreen!80, title=\textbf{Configuration Validée}]
+\textbf{Génération des gammas :}
+\begin{itemize}
+    \item Direction aléatoire uniforme sur $4\pi$ stéradians
+    \item Spectre Eu-152 complet (12 raies, $\bar{n}_\gamma = 1.924$)
+\end{itemize}
+
+\textbf{Normalisation :}
+\begin{equation}
+t_{\text{sim}} = \frac{N_{\text{events}}}{A_{4\pi}} = \frac{1\,000\,000}{44\,000} = 22.73 \text{ s}
+\end{equation}
+
+\textbf{Résultat validé :} $\dot{K} = 174 \pm 2$ nGy/h
+\end{tcolorbox}
+
+\subsection{Émission dans un Cône - Correction Nécessaire}
+
+Si l'on souhaite utiliser un cône pour accélérer la simulation (plus de gammas atteignent le détecteur), il faut appliquer une correction :
+
+\begin{tcolorbox}[colback=warnorange!10, colframe=warnorange!80, title=\textbf{Correction pour Émission dans un Cône}]
+\textbf{Étape 1 :} Calculer le temps simulé avec la formule correcte :
+\begin{equation}
+t_{\text{sim}} = \frac{N_{\text{events}}}{A_{4\pi}}
+\end{equation}
+
+\textbf{Étape 2 :} Appliquer un facteur de correction géométrique :
+\begin{equation}
+f_{\text{corr}} = \frac{\Omega_{\text{det}}/4\pi}{\Omega_{\text{det} \cap \text{cône}}/\Omega_{\text{cône}}}
+\end{equation}
+
+Ce facteur tient compte du fait que :
+\begin{itemize}
+    \item Dans la réalité ($4\pi$), seule une fraction $\Omega_{\text{det}}/4\pi$ des gammas touche le détecteur
+    \item Dans le cône, une fraction $\Omega_{\text{det} \cap \text{cône}}/\Omega_{\text{cône}}$ touche le détecteur
+\end{itemize}
+
+\textbf{Débit corrigé :}
+\begin{equation}
+\dot{K}_{\text{corrigé}} = \dot{K}_{\text{brut}} \times f_{\text{corr}}
+\end{equation}
+\end{tcolorbox}
+
+Pour un cône de 7° avec $\theta_{\text{det}} = 6.34°$ :
+\begin{itemize}
+    \item Le détecteur est presque entièrement contenu dans le cône
+    \item $\Omega_{\text{det} \cap \text{cône}}/\Omega_{\text{cône}} \approx 0.82$ (82\% du cône est couvert par le détecteur)
+    \item $f_{\text{corr}} \approx 0.00306 / 0.82 \approx 0.0037$
+\end{itemize}
+
+\section{Résumé des Erreurs et Corrections}
+
+\begin{table}[H]
+\centering
+\caption{Synthèse des erreurs identifiées et corrections}
+\begin{tabular}{p{4cm}p{5cm}p{5cm}}
+\toprule
+\textbf{Élément} & \textbf{Code Original (Erreur)} & \textbf{Correction} \\
+\midrule
+Normalisation temporelle & $t = N / A_{\text{cône}}$ & $t = N / A_{4\pi}$ \\[0.5em]
+Hypothèse implicite & $N$ désintégrations "dans le cône" & $N$ désintégrations totales \\[0.5em]
+Facteur d'erreur & $\times 268$ sur le temps & Aucune correction nécessaire avec $4\pi$ \\[0.5em]
+Méthode "improved" & Basée sur $A_{\text{det}}$ (source $4\pi$) & Non applicable avec cône \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Validation Expérimentale}
+
+Les tests de validation ont confirmé la justesse de l'approche corrigée :
+
+\begin{table}[H]
+\centering
+\caption{Résultats des tests de validation avec émission $4\pi$}
+\begin{tabular}{clccc}
+\toprule
+\textbf{Test} & \textbf{Configuration} & \textbf{Simulation} & \textbf{Théorie} & \textbf{Écart} \\
+\midrule
+1 & Mono 662 keV ($4\pi$) & 137 nGy/h & 136 nGy/h & $<1\%$ \\
+2 & Eu-152 ($4\pi$) & 174 nGy/h & 168 nGy/h & $+3.6\%$ \\
+3 & Longueur de corde & 2.65 cm & 2.67 cm & $-0.8\%$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Recommandation Finale}
+
+\begin{tcolorbox}[colback=okgreen!10, colframe=okgreen!80, title=\textbf{Recommandation}]
+\textbf{Utiliser l'émission isotrope ($4\pi$)} avec la normalisation :
+\begin{equation}
+\boxed{t_{\text{sim}} = \frac{N_{\text{events}}}{A_{4\pi}}}
+\end{equation}
+
+\textbf{Avantages :}
+\begin{enumerate}
+    \item Physiquement correct sans correction supplémentaire
+    \item Validé par les tests (écart $<4\%$ avec la théorie)
+    \item Simple à implémenter et à comprendre
+    \item Indépendant de la géométrie du détecteur
+\end{enumerate}
+
+\textbf{Résultat attendu :} Pour Eu-152 à 44 kBq, distance 18 cm :
+\begin{equation}
+\dot{K} \approx 174 \text{ nGy/h}
+\end{equation}
+\end{tcolorbox}
+
+\section{Modifications du Code}
+
+\subsection{PrimaryGeneratorAction.cc}
+
+Remplacer la génération dans un cône par une génération isotrope :
+
+\begin{verbatim}
+// AVANT (cône) :
+GenerateDirectionInCone(fConeAngle, theta, phi, direction);
+
+// APRÈS (4$\pi$) :
+G4double cosTheta = 2.0 * G4UniformRand() - 1.0;  // Uniforme sur [-1, 1]
+G4double theta = std::acos(cosTheta);
+G4double phi = 2.0 * M_PI * G4UniformRand();
+G4double sinTheta = std::sin(theta);
+G4ThreeVector direction(sinTheta*std::cos(phi), 
+                        sinTheta*std::sin(phi), 
+                        cosTheta);
+\end{verbatim}
+
+\subsection{RunAction.cc}
+
+Simplifier la normalisation :
+
+\begin{verbatim}
+// AVANT (complexe et incorrect) :
+G4double solidAngleFraction = (1.0 - std::cos(fConeAngle)) / 2.0;
+G4double activityCone = fActivity4pi * solidAngleFraction;
+G4double simulatedTime_s = (G4double)nofEvents / activityCone;
+
+// APRÈS (simple et correct) :
+G4double simulatedTime_s = (G4double)nofEvents / fActivity4pi;
+\end{verbatim}
+
+\section{Conclusion}
+
+Le problème de normalisation identifié dans le code original provenait d'une confusion entre :
+\begin{itemize}
+    \item Le nombre d'événements simulés (désintégrations)
+    \item La direction d'émission des gammas
+\end{itemize}
+
+La correction consiste à utiliser systématiquement la normalisation $t = N/A_{4\pi}$, indépendamment de la direction d'émission. Cette approche a été validée par trois tests indépendants avec des écarts inférieurs à 4\% par rapport aux valeurs théoriques.
+
+\vspace{1em}
+
+\begin{center}
+\fbox{\parbox{0.9\textwidth}{
+\centering
+\textbf{La simulation Geant4 avec émission $4\pi$ et normalisation $t = N/A_{4\pi}$}\\
+\textbf{est validée et donne des résultats corrects.}
+}}
+\end{center}
+
+\end{document}

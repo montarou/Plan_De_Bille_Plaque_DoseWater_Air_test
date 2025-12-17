@@ -1,0 +1,254 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{amsmath,amssymb}
+\usepackage{siunitx}
+\usepackage{geometry}
+\geometry{margin=2.5cm}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{colortbl}
+\usepackage{tcolorbox}
+\usepackage{listings}
+
+\definecolor{okgreen}{RGB}{50,150,50}
+\definecolor{warnorange}{RGB}{255,150,0}
+\definecolor{codebg}{RGB}{245,245,245}
+
+\lstset{
+    backgroundcolor=\color{codebg},
+    basicstyle=\ttfamily\small,
+    breaklines=true,
+    frame=single,
+    language=C++,
+    showstringspaces=false
+}
+
+\title{\textbf{Diagnostic et Tests pour la Simulation de Dose}\\[0.5em]
+\large Comparaison avec la Valeur Théorique de 150 nGy/h}
+\author{Guide de Validation}
+\date{Décembre 2025}
+
+\begin{document}
+
+\maketitle
+
+\section{État des Lieux}
+
+\begin{table}[H]
+\centering
+\caption{Comparaison des résultats}
+\begin{tabular}{lcc}
+\toprule
+\textbf{Source} & \textbf{Débit de dose} & \textbf{Écart vs théorie} \\
+\midrule
+Valeur théorique & \SI{150}{nGy/h} & -- \\
+Simulation cône 7° & \SI{320}{nGy/h} & $+113\%$ \\
+Simulation cône 60° & \SI{178}{nGy/h} & $+19\%$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Tests de Diagnostic Recommandés}
+
+\subsection{Test 1 : Validation avec Source Mono-énergétique}
+
+\textbf{Objectif :} Éliminer la complexité du spectre Eu-152 pour valider le calcul de base.
+
+\begin{tcolorbox}[colback=codebg, title=\textbf{Modification de PrimaryGeneratorAction.cc}]
+\begin{lstlisting}
+// Remplacer la generation Eu-152 par une source simple
+void PrimaryGeneratorAction::GeneratePrimaries(G4Event* anEvent)
+{
+    // Source mono-energetique a 662 keV (comme Cs-137)
+    G4double energy = 662.0 * keV;
+    fParticleGun->SetParticleEnergy(energy);
+    
+    // Emission isotrope (4pi)
+    G4double cosTheta = 2.0 * G4UniformRand() - 1.0;
+    G4double phi = 2.0 * M_PI * G4UniformRand();
+    G4double sinTheta = std::sqrt(1.0 - cosTheta*cosTheta);
+    
+    G4ThreeVector direction(sinTheta*std::cos(phi), 
+                            sinTheta*std::sin(phi), 
+                            cosTheta);
+    fParticleGun->SetParticleMomentumDirection(direction);
+    fParticleGun->GeneratePrimaryVertex(anEvent);
+}
+\end{lstlisting}
+\end{tcolorbox}
+
+\textbf{Calcul théorique pour Cs-137 (662 keV) :}
+\begin{itemize}
+    \item $\mu_{en}/\rho$ (eau, 662 keV) $\approx 0.0326$ cm²/g
+    \item Constante $\Gamma = 0.0761$ $\mu$Gy$\cdot$m²/(MBq$\cdot$h)
+    \item Pour $A = 44$ kBq, $d = 18$ cm : $\dot{K} = \frac{0.044 \times 0.0761}{0.18^2} = 103$ nGy/h
+\end{itemize}
+
+\subsection{Test 2 : Émission Isotrope (4$\pi$) avec Eu-152}
+
+\textbf{Objectif :} Vérifier la normalisation temporelle.
+
+\begin{tcolorbox}[colback=codebg, title=\textbf{Modification pour émission 4$\pi$}]
+\begin{lstlisting}
+// Dans PrimaryGeneratorAction.cc, remplacer GenerateDirectionInCone par :
+G4double cosTheta = 2.0 * G4UniformRand() - 1.0;  // [-1, 1]
+G4double phi = 2.0 * M_PI * G4UniformRand();
+G4double sinTheta = std::sqrt(1.0 - cosTheta*cosTheta);
+G4ThreeVector direction(sinTheta*std::cos(phi), 
+                        sinTheta*std::sin(phi), 
+                        cosTheta);
+\end{lstlisting}
+\end{tcolorbox}
+
+\begin{tcolorbox}[colback=codebg, title=\textbf{Normalisation dans RunAction.cc}]
+\begin{lstlisting}
+// Pour emission 4pi, le temps simule est simplement :
+G4double simulatedTime_s = (G4double)nofEvents / fActivity4pi;
+// Pas de facteur d'angle solide !
+\end{lstlisting}
+\end{tcolorbox}
+
+\textbf{Résultat attendu :} Le débit de dose devrait être $\approx 150$ nGy/h.
+
+\subsection{Test 3 : Vérification de la Longueur de Corde}
+
+\textbf{Objectif :} S'assurer que le calcul géométrique est correct.
+
+\begin{tcolorbox}[colback=codebg, title=\textbf{Ajout de debug dans SteppingAction.cc}]
+\begin{lstlisting}
+// Apres le calcul de chordLength, ajouter :
+static G4int debugCount = 0;
+if (debugCount < 100) {
+    G4cout << "DEBUG CHORD | E=" << gammaEnergy/keV << " keV"
+           << " | pos=(" << position.x()/cm << "," 
+           << position.y()/cm << "," << position.z()/cm << ") cm"
+           << " | L=" << chordLength/cm << " cm" << G4endl;
+    debugCount++;
+}
+\end{lstlisting}
+\end{tcolorbox}
+
+\textbf{Vérification :} Pour un détecteur sphérique de rayon $R = 2$ cm :
+\begin{itemize}
+    \item Corde maximale (passage par le centre) : $L_{max} = 2R = 4$ cm
+    \item Corde moyenne (incidence uniforme) : $\langle L \rangle = \frac{4R}{3} \approx 2.67$ cm
+\end{itemize}
+
+\subsection{Test 4 : Vérification des Coefficients $\mu_{en}/\rho$}
+
+\begin{table}[H]
+\centering
+\caption{Coefficients $\mu_{en}/\rho$ pour l'eau (NIST)}
+\begin{tabular}{cc|cc}
+\toprule
+$E$ (keV) & $\mu_{en}/\rho$ (cm²/g) & $E$ (keV) & $\mu_{en}/\rho$ (cm²/g) \\
+\midrule
+40 & 0.0688 & 400 & 0.0328 \\
+122 & 0.0256 & 662 & 0.0326 \\
+344 & 0.0323 & 1408 & 0.0255 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Vérifier que les valeurs dans \texttt{EventAction.cc} correspondent aux tables NIST.
+
+\section{Modifications Recommandées}
+
+\subsection{Simplification de la Normalisation}
+
+Le code actuel a une normalisation complexe qui peut introduire des erreurs. Voici une approche plus simple et robuste :
+
+\begin{tcolorbox}[colback=okgreen!10, colframe=okgreen!80, title=\textbf{Normalisation Simplifiée (RunAction.cc)}]
+\begin{lstlisting}
+// METHODE SIMPLE ET ROBUSTE
+// Le temps simule depend UNIQUEMENT du nombre d'evenements
+// et de l'activite dans le cone d'emission
+
+G4double coneAngleFraction = (1.0 - std::cos(fConeAngle)) / 2.0;
+G4double activityInCone = fActivity4pi * coneAngleFraction;
+G4double simulatedTime_s = (G4double)nofEvents / activityInCone;
+
+// Pour une source 4pi, utiliser directement :
+// G4double simulatedTime_s = (G4double)nofEvents / fActivity4pi;
+
+// Le debit de dose est alors :
+G4double doseRate = doseTotal_Gy / simulatedTime_s * 3600 * 1e9; // nGy/h
+\end{lstlisting}
+\end{tcolorbox}
+
+\subsection{Ajout d'une Normalisation Alternative}
+
+Pour comparer plusieurs méthodes de normalisation :
+
+\begin{lstlisting}
+// Dans EndOfRunAction(), ajouter :
+G4cout << "\n=== COMPARAISON DES NORMALISATIONS ===\n";
+G4cout << "Dose totale : " << doseTotal_Gy << " Gy\n";
+G4cout << "\n";
+
+// Normalisation 4pi (reference)
+G4double t_4pi = (G4double)nofEvents / fActivity4pi;
+G4double doseRate_4pi = doseTotal_Gy / t_4pi * 3600 * 1e9;
+G4cout << "Normalisation 4pi    : t=" << t_4pi << " s -> " 
+       << doseRate_4pi << " nGy/h\n";
+
+// Normalisation cone
+G4double t_cone = (G4double)nofEvents / activityCone;
+G4double doseRate_cone = doseTotal_Gy / t_cone * 3600 * 1e9;
+G4cout << "Normalisation cone   : t=" << t_cone << " s -> " 
+       << doseRate_cone << " nGy/h\n";
+
+// Normalisation improved (basee sur detecteur)
+G4double t_improved = (G4double)fKermaForcedCount / 
+                      (activityToDetector * fMeanGammasPerDecay);
+G4double doseRate_improved = doseTotal_Gy / t_improved * 3600 * 1e9;
+G4cout << "Normalisation improved: t=" << t_improved << " s -> " 
+       << doseRate_improved << " nGy/h\n";
+\end{lstlisting}
+
+\section{Protocole de Test Complet}
+
+\begin{enumerate}
+    \item \textbf{Test source mono-énergétique 662 keV, émission 4$\pi$}
+    \begin{itemize}
+        \item Valeur attendue : $\approx 100$ nGy/h
+        \item Si correct : le calcul de kerma est validé
+    \end{itemize}
+    
+    \item \textbf{Test Eu-152, émission 4$\pi$}
+    \begin{itemize}
+        \item Valeur attendue : $\approx 150$ nGy/h
+        \item Si correct : le spectre et la normalisation sont validés
+    \end{itemize}
+    
+    \item \textbf{Test Eu-152, cône 60°}
+    \begin{itemize}
+        \item Comparer avec le test 2
+        \item Doit donner le même résultat (aux fluctuations près)
+    \end{itemize}
+    
+    \item \textbf{Test Eu-152, cône 7°}
+    \begin{itemize}
+        \item Utiliser la normalisation ``improved''
+        \item Doit donner le même résultat que les tests précédents
+    \end{itemize}
+\end{enumerate}
+
+\section{Conclusion}
+
+\begin{tcolorbox}[colback=warnorange!15, colframe=warnorange!80, title=\textbf{Diagnostic Principal}]
+L'écart observé entre les simulations et la valeur théorique (150 nGy/h) suggère un problème dans :
+\begin{enumerate}
+    \item La normalisation temporelle (probablement le facteur principal)
+    \item Ou le calcul de la dose (coefficients $\mu_{en}/\rho$ ou longueur de corde)
+\end{enumerate}
+
+Les tests proposés permettront d'identifier précisément la source de l'écart et de valider les corrections.
+\end{tcolorbox}
+
+\end{document}
